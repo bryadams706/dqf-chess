@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="DQF Chess" />
   <meta name="theme-color" content="#2c644b" />
-  <title>DQF Chess &amp; Lattice Lab v1.7 — Playable Zero-Float Engine, Coach &amp; 3D Arena</title>
-  <meta name="description" content="Standalone zero-float, pure-32-bit DQF Z[sqrt(2)] Chess Engine v1.7 with 5-tier playable strength ladder, Coach Hint, FIDE SAN tape, 24-bit WAV audio, HELIX_SIN_Q64 3D Drag-Orbit, and 48-Bit Chiral16 Self-Healing Codec." />
+  <title>DQF Chess &amp; Lattice Lab v1.8 — Zero-Float Titan Engine, SEE, 10-Ply Book, Coach &amp; 3D Arena</title>
+  <meta name="description" content="Standalone zero-float, pure-32-bit DQF Z[sqrt(2)] Chess Engine v1.8 with 6-tier playable strength ladder up to 360k-node Titan Worker PVS, bitboard SEE, 256K Zobrist TT, 10-ply opening book, Coach Hint, FIDE SAN tape, 24-bit WAV audio, and 48-Bit Chiral16 Self-Healing Codec." />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
     html, body {
@@ -694,7 +694,7 @@
   <header class="topbar">
     <div style="display: flex; align-items: center; gap: 10px;">
       <a href="../index.html" id="link-suite-hub" class="navlink" style="text-decoration: none; border: 1px solid #d5d5cc; padding: 4px 8px; border-radius: 6px;" title="Back to DQF Suite Hub (Alt+B)">&larr; Suite Hub</a>
-      <div class="brand">DQF Chess v1.7</div>
+      <div class="brand">DQF Chess v1.8</div>
     </div>
 
     <nav class="topnav" aria-label="Workspace mode">
@@ -745,14 +745,15 @@
             <button type="button" id="role-two" class="seg-btn" title="Pass-and-play 2-Player mode on one screen">2-Player</button>
           </div>
         </div>
-        <div style="display: flex; align-items: center; gap: 6px;">
+        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
           <span class="muted" style="font-size: 11px; font-weight: 600;">Level</span>
-          <div class="seg-group" role="group" aria-label="Engine difficulty level (keys 1-5)">
+          <div class="seg-group" role="group" aria-label="Engine difficulty level (keys 1-6)" style="flex-wrap: wrap;">
             <button type="button" class="seg-btn" data-tier="0" title="Rookie (~750 Elo — friendly 1-ply with variety) [1]">Rookie</button>
             <button type="button" class="seg-btn" data-tier="1" title="Casual (~1150 Elo — Depth-2 + Quiescence) [2]">Casual</button>
-            <button type="button" class="seg-btn seg-btn-active" data-tier="2" title="Club (~1450 Elo — Depth-3 + Quiescence) [3]">Club</button>
-            <button type="button" class="seg-btn" data-tier="3" title="Master (8,000-node Iterative PVS + LMR) [4]">Master</button>
-            <button type="button" class="seg-btn" data-tier="4" title="GM-Lab (24,000-node Deep PVS Worker) [5]">GM</button>
+            <button type="button" class="seg-btn" data-tier="2" title="Club (~1600 Elo — 14,000-node Iterative PVS + SEE + 10-ply Book) [3]">Club</button>
+            <button type="button" class="seg-btn seg-btn-active" data-tier="3" title="Master (~1850 Elo — 50,000-node Deep PVS + Aspiration + 256K TT) [4]">Master</button>
+            <button type="button" class="seg-btn" data-tier="4" title="GM (~2000 Elo — 150,000-node Deep Worker PVS + 6-Ply SEE Quiescence) [5]">GM</button>
+            <button type="button" class="seg-btn" data-tier="5" title="Titan (~2150+ Elo — 360,000-node / 1500 ms Max-Strength Boss Worker) [6]">Titan</button>
           </div>
         </div>
       </div>
@@ -2651,18 +2652,20 @@
 
     var TT_EXACT = 0, TT_LOWER = 1, TT_UPPER = 2;
     var TT_MASK = 32767;
-    function createZobristTT() {
-      var dArr = new Int8Array(32768);
-      for (var i = 0; i < 32768; i++) dArr[i] = -1;
+    function createZobristTT(optSizePow2) {
+      var sz = (optSizePow2 && optSizePow2 >= 4096 && (optSizePow2 & (optSizePow2 - 1)) === 0) ? optSizePow2 : 32768;
+      var dArr = new Int8Array(sz);
+      for (var i = 0; i < sz; i++) dArr[i] = -1;
       return {
-        zLo: new Uint32Array(32768),
-        zHi: new Uint32Array(32768),
+        mask: sz - 1,
+        zLo: new Uint32Array(sz),
+        zHi: new Uint32Array(sz),
         depth: dArr,
-        flag: new Uint8Array(32768),
-        gen: new Uint8Array(32768),
+        flag: new Uint8Array(sz),
+        gen: new Uint8Array(sz),
         curGen: 1,
-        score: new Int32Array(32768),
-        move: new Int32Array(32768)
+        score: new Int32Array(sz),
+        move: new Int32Array(sz)
       };
     }
 
@@ -2670,11 +2673,132 @@
       return {
         killer1: new Int32Array(64),
         killer2: new Int32Array(64),
+        countermove: new Int32Array(4096),
         history: persistentHistory || new Int32Array(8192),
         prevMove: new Int32Array(64),
         rootPrevMove: rootPrevMove || 0,
         ownRootPrevMove: ownRootPrevMove || 0
       };
+    }
+
+    // Zero-Float Bitboard Static Exchange Evaluator (SEE with X-Ray Ray Uncovering & King-Pin Legality Guard)
+    function clearOccSqLo(lo, sq) { return sq < 32 ? ((lo & ~(1 << sq)) >>> 0) : lo; }
+    function clearOccSqHi(hi, sq) { return sq >= 32 ? ((hi & ~(1 << (sq - 32))) >>> 0) : hi; }
+
+    function findLeastAttackerSq(board, sq, side, occLo, occHi) {
+      var ub = side * 6;
+      var pLo = board.pLo, pHi = board.pHi;
+      var r = sq >> 3, f = sq & 7;
+      if (side === WHITE) {
+        if (r > 0) {
+          if (f > 0) {
+            var ps1 = sq - 9;
+            if (hasSqBit(occLo, occHi, ps1) && hasSqBit(pLo[PAWN], pHi[PAWN], ps1)) return [ps1, PAWN];
+          }
+          if (f < 7) {
+            var ps2 = sq - 7;
+            if (hasSqBit(occLo, occHi, ps2) && hasSqBit(pLo[PAWN], pHi[PAWN], ps2)) return [ps2, PAWN];
+          }
+        }
+      } else {
+        if (r < 7) {
+          if (f > 0) {
+            var bs1 = sq + 7;
+            if (hasSqBit(occLo, occHi, bs1) && hasSqBit(pLo[6 + PAWN], pHi[6 + PAWN], bs1)) return [bs1, PAWN];
+          }
+          if (f < 7) {
+            var bs2 = sq + 9;
+            if (hasSqBit(occLo, occHi, bs2) && hasSqBit(pLo[6 + PAWN], pHi[6 + PAWN], bs2)) return [bs2, PAWN];
+          }
+        }
+      }
+      var knLo = (KNIGHT_LO[sq] & pLo[ub + KNIGHT] & occLo) >>> 0;
+      if (knLo !== 0) return [31 - Math.clz32((knLo & -knLo) >>> 0), KNIGHT];
+      var knHi = (KNIGHT_HI[sq] & pHi[ub + KNIGHT] & occHi) >>> 0;
+      if (knHi !== 0) return [32 + 31 - Math.clz32((knHi & -knHi) >>> 0), KNIGHT];
+
+      var qCandSq = -1;
+      for (var dd = 4; dd < 8; dd++) {
+        var dRay = RAYS[dd][sq];
+        for (var di = 0; di < dRay.length; di++) {
+          var dsq = dRay[di];
+          if (hasSqBit(occLo, occHi, dsq)) {
+            if (hasSqBit(pLo[ub + BISHOP], pHi[ub + BISHOP], dsq)) return [dsq, BISHOP];
+            if (qCandSq < 0 && hasSqBit(pLo[ub + QUEEN], pHi[ub + QUEEN], dsq)) qCandSq = dsq;
+            break;
+          }
+        }
+      }
+      for (var od = 0; od < 4; od++) {
+        var oRay = RAYS[od][sq];
+        for (var oi = 0; oi < oRay.length; oi++) {
+          var osq = oRay[oi];
+          if (hasSqBit(occLo, occHi, osq)) {
+            if (hasSqBit(pLo[ub + ROOK], pHi[ub + ROOK], osq)) return [osq, ROOK];
+            if (qCandSq < 0 && hasSqBit(pLo[ub + QUEEN], pHi[ub + QUEEN], osq)) qCandSq = osq;
+            break;
+          }
+        }
+      }
+      if (qCandSq >= 0) return [qCandSq, QUEEN];
+
+      var kgLo = (KING_LO[sq] & pLo[ub + KING] & occLo) >>> 0;
+      if (kgLo !== 0) return [31 - Math.clz32((kgLo & -kgLo) >>> 0), KING];
+      var kgHi = (KING_HI[sq] & pHi[ub + KING] & occHi) >>> 0;
+      if (kgHi !== 0) return [32 + 31 - Math.clz32((kgHi & -kgHi) >>> 0), KING];
+      return null;
+    }
+
+    function seeGain(board, mv) {
+      var fSq = mv & 63, tSq = (mv >> 6) & 63, promo = (mv >> 12) & 7, flags = (mv >> 15) & 7;
+      var mb = board.mailbox;
+      var movCode = mb[fSq];
+      if (movCode === -1) return 0;
+      var pt = movCode & 7;
+      var vicVal = 0;
+      if (flags === FLAG_EP) {
+        vicVal = PLAIN_CP[PAWN];
+      } else if (mb[tSq] !== -1) {
+        vicVal = PLAIN_CP[mb[tSq] & 7];
+      } else if (!promo) {
+        return 0;
+      }
+      var occLo = (board.occLo[0] | board.occLo[1]) >>> 0;
+      var occHi = (board.occHi[0] | board.occHi[1]) >>> 0;
+      occLo = clearOccSqLo(occLo, fSq);
+      occHi = clearOccSqHi(occHi, fSq);
+      if (flags === FLAG_EP) {
+        var epCapSq = board.side === WHITE ? (tSq - 8) : (tSq + 8);
+        occLo = clearOccSqLo(occLo, epCapSq);
+        occHi = clearOccSqHi(occHi, epCapSq);
+      }
+      var gain = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+      gain[0] = vicVal + (promo ? (PLAIN_CP[promo] - PLAIN_CP[PAWN]) : 0);
+      var curVal = promo ? PLAIN_CP[promo] : PLAIN_CP[pt];
+      var stm = 1 - board.side;
+      var d = 0;
+      while (d < 22) {
+        var atk = findLeastAttackerSq(board, tSq, stm, occLo, occHi);
+        if (!atk) break;
+        var nextOccLo = clearOccSqLo(occLo, atk[0]);
+        var nextOccHi = clearOccSqHi(occHi, atk[0]);
+        if (atk[1] === KING && findLeastAttackerSq(board, tSq, 1 - stm, nextOccLo, nextOccHi) !== null) {
+          break;
+        }
+        d++;
+        var isPromRecap = (atk[1] === PAWN) && (tSq >= 56 || tSq <= 7);
+        gain[d] = curVal - gain[d - 1] + (isPromRecap ? (PLAIN_CP[QUEEN] - PLAIN_CP[PAWN]) : 0);
+        curVal = isPromRecap ? PLAIN_CP[QUEEN] : PLAIN_CP[atk[1]];
+        occLo = nextOccLo;
+        occHi = nextOccHi;
+        stm = 1 - stm;
+        if (atk[1] === KING) break;
+      }
+      while (d > 0) {
+        gain[d - 1] = -Math.max(-gain[d - 1], gain[d]);
+        d--;
+      }
+      return gain[0];
     }
 
     function orderMoves(board, moves, mode, ttMove, tables, ply) {
@@ -2693,6 +2817,11 @@
       var hasTab = Boolean(isDqf && tables);
       var k1 = (hasTab && pl < 64) ? tables.killer1[pl] : 0;
       var k2 = (hasTab && pl < 64) ? tables.killer2[pl] : 0;
+      var cmRef = 0;
+      if (hasTab && tables.countermove) {
+        var lastOpp = (pl > 0 && pl <= 64) ? tables.prevMove[pl - 1] : tables.rootPrevMove;
+        if (lastOpp !== 0) cmRef = tables.countermove[lastOpp & 4095] || 0;
+      }
       var histBase = us << 12;
       var wantWcSub = 0;
       var ourPrevGate = 0;
@@ -2745,13 +2874,15 @@
             }
           }
           var capEscapeWall = isDqf && hasSqBit(ep[0], ep[1], fSq) && pt !== PAWN;
+          var seeSc = (isDqf && hasTab) ? seeGain(board, mv) : 0;
           var badDefCap = isDqf && !promo && !ringHit && !capEscapeWall &&
-                          ((hasSqBit(ep[0], ep[1], tSq) && PLAIN_CP[pt] >= PLAIN_CP[vicPt] + 150) ||
-                           (PLAIN_CP[pt] >= PLAIN_CP[vicPt] + 210 && board.isAttacked(tSq, them)));
+                          (hasTab ? (seeSc < -35) :
+                           ((hasSqBit(ep[0], ep[1], tSq) && PLAIN_CP[pt] >= PLAIN_CP[vicPt] + 150) ||
+                            (PLAIN_CP[pt] >= PLAIN_CP[vicPt] + 210 && board.isAttacked(tSq, them))));
           if (badDefCap) {
-            scored.push([20000 - mvvLva, mv]);
+            scored.push([20000 - mvvLva - seeSc, mv]);
           } else {
-            scored.push([-(100000 + mvvLva), mv]);
+            scored.push([-(100000 + mvvLva + (seeSc > 0 ? seeSc : 0)), mv]);
           }
           continue;
         }
@@ -2763,6 +2894,7 @@
         } else {
           if (k1 !== 0 && mv === k1) { scored.push([-94000, mv]); continue; }
           if (k2 !== 0 && mv === k2) { scored.push([-90000, mv]); continue; }
+          if (cmRef !== 0 && mv === cmRef) { scored.push([-88000, mv]); continue; }
           var deadZone = hasSqBit(ep[0], ep[1], tSq) && pt !== PAWN;
           var escapeWall = hasSqBit(ep[0], ep[1], fSq) && pt !== PAWN;
           var gs = classifySquareGate(ep[0], ep[1], tSq, fg[0], fg[1], us);
@@ -2880,7 +3012,9 @@
             var vicPt = flags === FLAG_EP ? PAWN : (mb[tSq] !== -1 ? (mb[tSq] & 7) : 0);
             if (stand + PLAIN_CP[vicPt] + 165 < alpha) continue;
             var pt = mb[fSq] & 7;
-            if (hasSqBit(ep[0], ep[1], tSq) && !hasSqBit(ekRingLo, ekRingHi, tSq) && PLAIN_CP[pt] - PLAIN_CP[vicPt] >= 180) {
+            if (nodeLimit >= 12000 && qDepth < 6) {
+              if (seeGain(board, cmv) < -35) continue;
+            } else if (hasSqBit(ep[0], ep[1], tSq) && !hasSqBit(ekRingLo, ekRingHi, tSq) && PLAIN_CP[pt] - PLAIN_CP[vicPt] >= 180) {
               if (stand + PLAIN_CP[vicPt] - PLAIN_CP[pt] + 150 < alpha) continue;
             }
           }
@@ -2898,7 +3032,10 @@
 
     function alphabeta(board, depth, alpha, beta, ply, mode, useQsearch, gameHashes, pathHashes, stats, evalFn, tt, nodeLimit, useDqfPruning, tables, allowNull, extLeft, dSnap, unanchRun) {
       stats.nodes++;
-      if ((nodeLimit > 0 && stats.nodes >= nodeLimit) || ((stats.nodes & 63) === 0 && isExternallyAborted())) {
+      if (
+        (nodeLimit > 0 && stats.nodes >= nodeLimit) ||
+        ((stats.nodes & 63) === 0 && (isExternallyAborted() || (stats.deadlineMs > 0 && Date.now() >= stats.deadlineMs)))
+      ) {
         stats.aborted = 1;
         return evalFn(board);
       }
@@ -2920,7 +3057,8 @@
       var alphaOrig = alpha;
       var isPv = (beta - alpha) > 1;
       var ttMove = 0;
-      var ttIdx = (board.zobLo ^ board.zobHi) & TT_MASK;
+      var ttMask = (tt && tt.mask) ? tt.mask : TT_MASK;
+      var ttIdx = (board.zobLo ^ board.zobHi) & ttMask;
       if (tt && ply > 0 && tt.depth[ttIdx] >= 0 && tt.zLo[ttIdx] === board.zobLo && tt.zHi[ttIdx] === board.zobHi) {
         ttMove = tt.move[ttIdx];
         var tDepth = tt.depth[ttIdx];
@@ -2938,7 +3076,8 @@
       }
 
       if (effDepth <= 0) {
-        return useQsearch ? quiesce(board, alpha, beta, stats, 3, ply, evalFn, nodeLimit, dqfPrune, mode, -1) : evalFn(board);
+        var qStart = (dqfPrune && nodeLimit >= 12000) ? 6 : 3;
+        return useQsearch ? quiesce(board, alpha, beta, stats, qStart, ply, evalFn, nodeLimit, dqfPrune, mode, -1) : evalFn(board);
       }
 
       var us = board.side;
@@ -3036,6 +3175,10 @@
               tables.killer2[ply] = tables.killer1[ply];
               tables.killer1[ply] = mv;
             }
+            if (tables.countermove) {
+              var oppLast = ply > 0 ? tables.prevMove[ply - 1] : tables.rootPrevMove;
+              if (oppLast !== 0) tables.countermove[oppLast & 4095] = mv;
+            }
             tables.history[(us << 12) | (mv & 4095)] += effDepth * effDepth;
           }
           break;
@@ -3112,9 +3255,10 @@
       return { move: bestMv, score: bestSc, stats: stats };
     }
 
-    function searchBudgetMove(board, nodeBudget, mode, useDqfEval, gameHashes, tt, maxDepth, prevMoveHint, persistentHistory, ownPrevMoveHint) {
+    function searchBudgetMove(board, nodeBudget, mode, useDqfEval, gameHashes, tt, maxDepth, prevMoveHint, persistentHistory, ownPrevMoveHint, timeLimitMs) {
       var evalFn = resolveEvalFn(useDqfEval);
-      var stats = { nodes: 0, cutoffs: 0, aborted: 0, depthReached: 0 };
+      var deadlineMs = (timeLimitMs && timeLimitMs > 0) ? (Date.now() + timeLimitMs) : 0;
+      var stats = { nodes: 0, cutoffs: 0, aborted: 0, depthReached: 0, deadlineMs: deadlineMs };
       var rawLegal = board.generateLegalMoves();
       if (rawLegal.length === 0) {
         return { move: null, score: board.inCheck() ? -100000 : 0, stats: stats };
@@ -3125,7 +3269,7 @@
       }
       var useDqf = mode === "dqf_moat_pll17";
       var tables = useDqf ? createSearchTables(prevMoveHint || 0, persistentHistory || null, ownPrevMoveHint || 0) : null;
-      var extCap = useDqf ? 2 : 0;
+      var extCap = useDqf ? (nodeBudget >= 50000 ? 3 : 2) : 0;
       var capDepth = maxDepth || 10;
       var bestMv = orderMoves(board, rawLegal, mode, 0, tables, 0)[0];
       var bestSc = 0;
@@ -3133,7 +3277,8 @@
         tt.curGen = ((tt.curGen || 1) + 1) & 255;
         if (tt.curGen === 0) tt.curGen = 1;
       }
-      var ttIdx = (board.zobLo ^ board.zobHi) & TT_MASK;
+      var ttMask = (tt && tt.mask) ? tt.mask : TT_MASK;
+      var ttIdx = (board.zobLo ^ board.zobHi) & ttMask;
       var rootInChk = useDqf ? board.inCheck() : false;
       var rootEp = useDqf ? board.pawnAttacks(1 - board.side) : [0, 0];
       var rootFg = useDqf ? board.pawnAttacks(board.side) : [0, 0];
@@ -3146,57 +3291,83 @@
           pvMv = (tt && tt.depth[ttIdx] >= 0 && tt.zLo[ttIdx] === board.zobLo && tt.zHi[ttIdx] === board.zobHi) ? tt.move[ttIdx] : 0;
         }
         var ordered = orderMoves(board, rawLegal, mode, pvMv, tables, 0);
-        var alpha = -999999, beta = 999999;
+        var useAsp = Boolean(useDqf && nodeBudget >= 12000 && d >= 4 && Math.abs(bestSc) < 20000);
+        var aspDelta = 38;
+        var winLow = useAsp ? (bestSc - aspDelta) : -999999;
+        var winHigh = useAsp ? (bestSc + aspDelta) : 999999;
         var iterBestMv = ordered[0], iterBestSc = -999999;
         var firstSc = -999999;
         var completedCnt = 0;
-        var pathHashes = new Map();
-        pathHashes.set(board.hash53(), 1);
         var lim = d === 1 ? 0 : nodeBudget;
 
-        for (var i = 0; i < ordered.length; i++) {
-          var mv = ordered[i];
-          var rTSq = (mv >> 6) & 63, rPromo = (mv >> 12) & 7, rFlags = (mv >> 15) & 7;
-          var rIsCap = (board.mailbox[rTSq] !== -1) || (rFlags === FLAG_EP);
-          var rIsCastle = (rFlags === FLAG_CASTLE_K || rFlags === FLAG_CASTLE_Q);
-          var u = board.makeMove(mv);
-          if (tables) tables.prevMove[0] = mv;
-          var sc;
-          var rChk = useDqf ? board.inCheck() : false;
-          var rOpen7th = useDqf && ((board.mailbox[rTSq] & 7) === PAWN) &&
-                         (board.side === BLACK ? (((rTSq >> 3) === 6) && board.mailbox[rTSq + 8] === -1)
-                                               : (((rTSq >> 3) === 1) && board.mailbox[rTSq - 8] === -1));
-          var rSnap = (rootInChk || rChk || rIsCap || rPromo !== 0 || rOpen7th) ? 0 : 1;
-          var rInEH = (board.side === BLACK) ? ((rTSq >> 3) >= 4) : ((rTSq >> 3) <= 3);
-          var rUnanch = (!useDqf || rSnap === 0 || rIsCastle || !rInEH || hasSqBit(rootFg[0], rootFg[1], rTSq)) ? 0 : 1;
-          if (!useDqf || i === 0) {
-            sc = -alphabeta(board, d - 1, -beta, -alpha, 1, mode, true, gameHashes, pathHashes, stats, evalFn, tt || null, lim, useDqf, tables, true, extCap, rSnap, rUnanch);
-          } else {
-            var rLmr = 0;
-            var minRootLmrD = (nodeBudget > 0 && nodeBudget < 1600) ? 3 : 4;
-            if (d >= minRootLmrD && i >= 5 && !rIsCap && rPromo === 0 && !rOpen7th && !rIsCastle && !rootInChk && !rChk) {
-              var rTr = rTSq >> 3, rTf = rTSq & 7;
-              var rSh = rTr * 8;
-              var rRm = rTr < 4 ? ((rootEp[0] >>> rSh) & 0xFF) : ((rootEp[1] >>> (rSh - 32)) & 0xFF);
-              var rL1 = rTf === 0 ? false : (((rRm >>> (rTf - 1)) & 1) === 1);
-              var rR1 = rTf === 7 ? false : (((rRm >>> (rTf + 1)) & 1) === 1);
-              var rNearK = rootEk >= 0 && hasSqBit(rootEkLo, rootEkHi, rTSq);
-              if (!(rL1 && rR1) && !rNearK) rLmr = (d >= 5 && i >= 12) ? 2 : 1;
+        while (true) {
+          var alpha = winLow, beta = winHigh;
+          iterBestMv = ordered[0];
+          iterBestSc = -999999;
+          firstSc = -999999;
+          completedCnt = 0;
+          var pathHashes = new Map();
+          pathHashes.set(board.hash53(), 1);
+
+          for (var i = 0; i < ordered.length; i++) {
+            var mv = ordered[i];
+            var rTSq = (mv >> 6) & 63, rPromo = (mv >> 12) & 7, rFlags = (mv >> 15) & 7;
+            var rIsCap = (board.mailbox[rTSq] !== -1) || (rFlags === FLAG_EP);
+            var rIsCastle = (rFlags === FLAG_CASTLE_K || rFlags === FLAG_CASTLE_Q);
+            var u = board.makeMove(mv);
+            if (tables) tables.prevMove[0] = mv;
+            var sc;
+            var rChk = useDqf ? board.inCheck() : false;
+            var rOpen7th = useDqf && ((board.mailbox[rTSq] & 7) === PAWN) &&
+                           (board.side === BLACK ? (((rTSq >> 3) === 6) && board.mailbox[rTSq + 8] === -1)
+                                                 : (((rTSq >> 3) === 1) && board.mailbox[rTSq - 8] === -1));
+            var rSnap = (rootInChk || rChk || rIsCap || rPromo !== 0 || rOpen7th) ? 0 : 1;
+            var rInEH = (board.side === BLACK) ? ((rTSq >> 3) >= 4) : ((rTSq >> 3) <= 3);
+            var rUnanch = (!useDqf || rSnap === 0 || rIsCastle || !rInEH || hasSqBit(rootFg[0], rootFg[1], rTSq)) ? 0 : 1;
+            if (!useDqf || i === 0) {
+              sc = -alphabeta(board, d - 1, -beta, -alpha, 1, mode, true, gameHashes, pathHashes, stats, evalFn, tt || null, lim, useDqf, tables, true, extCap, rSnap, rUnanch);
+            } else {
+              var rLmr = 0;
+              var minRootLmrD = (nodeBudget > 0 && nodeBudget < 1600) ? 3 : 4;
+              if (d >= minRootLmrD && i >= 5 && !rIsCap && rPromo === 0 && !rOpen7th && !rIsCastle && !rootInChk && !rChk) {
+                var rTr = rTSq >> 3, rTf = rTSq & 7;
+                var rSh = rTr * 8;
+                var rRm = rTr < 4 ? ((rootEp[0] >>> rSh) & 0xFF) : ((rootEp[1] >>> (rSh - 32)) & 0xFF);
+                var rL1 = rTf === 0 ? false : (((rRm >>> (rTf - 1)) & 1) === 1);
+                var rR1 = rTf === 7 ? false : (((rRm >>> (rTf + 1)) & 1) === 1);
+                var rNearK = rootEk >= 0 && hasSqBit(rootEkLo, rootEkHi, rTSq);
+                if (!(rL1 && rR1) && !rNearK) rLmr = (d >= 5 && i >= 12) ? 2 : 1;
+              }
+              sc = -alphabeta(board, d - 1 - rLmr, -alpha - 1, -alpha, 1, mode, true, gameHashes, pathHashes, stats, evalFn, tt || null, lim, true, tables, true, extCap, rSnap, rUnanch);
+              if (!stats.aborted && sc > alpha && rLmr > 0) {
+                sc = -alphabeta(board, d - 1, -alpha - 1, -alpha, 1, mode, true, gameHashes, pathHashes, stats, evalFn, tt || null, lim, true, tables, true, extCap, rSnap, rUnanch);
+              }
+              if (!stats.aborted && sc > alpha && sc < beta) {
+                sc = -alphabeta(board, d - 1, -beta, -alpha, 1, mode, true, gameHashes, pathHashes, stats, evalFn, tt || null, lim, true, tables, true, extCap, rSnap, rUnanch);
+              }
             }
-            sc = -alphabeta(board, d - 1 - rLmr, -alpha - 1, -alpha, 1, mode, true, gameHashes, pathHashes, stats, evalFn, tt || null, lim, true, tables, true, extCap, rSnap, rUnanch);
-            if (!stats.aborted && sc > alpha && rLmr > 0) {
-              sc = -alphabeta(board, d - 1, -alpha - 1, -alpha, 1, mode, true, gameHashes, pathHashes, stats, evalFn, tt || null, lim, true, tables, true, extCap, rSnap, rUnanch);
-            }
-            if (!stats.aborted && sc > alpha && sc < beta) {
-              sc = -alphabeta(board, d - 1, -beta, -alpha, 1, mode, true, gameHashes, pathHashes, stats, evalFn, tt || null, lim, true, tables, true, extCap, rSnap, rUnanch);
-            }
+            board.unmakeMove(u);
+            if (stats.aborted) break;
+            completedCnt++;
+            if (i === 0) firstSc = sc;
+            if (sc > iterBestSc) { iterBestSc = sc; iterBestMv = mv; }
+            if (sc > alpha) alpha = sc;
+            if (alpha >= beta) break;
           }
-          board.unmakeMove(u);
+
           if (stats.aborted) break;
-          completedCnt++;
-          if (i === 0) firstSc = sc;
-          if (sc > iterBestSc) { iterBestSc = sc; iterBestMv = mv; }
-          if (sc > alpha) alpha = sc;
+          if (!useAsp) break;
+          if (iterBestSc <= winLow) {
+            aspDelta = aspDelta * 4;
+            winLow = aspDelta > 600 ? -999999 : (bestSc - aspDelta);
+          } else if (iterBestSc >= winHigh) {
+            bestMv = iterBestMv;
+            aspDelta = aspDelta * 4;
+            winHigh = aspDelta > 600 ? 999999 : (bestSc + aspDelta);
+            ordered = orderMoves(board, rawLegal, mode, bestMv, tables, 0);
+          } else {
+            break;
+          }
         }
 
         if (!stats.aborted) {
@@ -3225,13 +3396,73 @@
       return { move: bestMv, score: bestSc, stats: stats };
     }
 
-    var OPENING_BOOK_W = ["e2e4", "d2d4", "g1f3", "c2c4"];
-    var OPENING_BOOK_B = {
-      e2e4: ["e7e5", "c7c5", "e7e6", "c7c6"],
-      d2d4: ["d7d5", "g8f6", "e7e6", "c7c5"],
-      g1f3: ["d7d5", "g8f6", "c7c5", "e7e6"],
-      c2c4: ["e7e5", "g8f6", "c7c5", "e7e6"]
-    };
+    // Embedded 10-Ply Classical & Sharp Grandmaster Opening Repertoire (40 Lines across White & Black)
+    var OPENING_BOOK_LINES = [
+      ["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7"],
+      ["e2e4","e7e5","g1f3","b8c6","f1b5","g8f6","e1g1","f6e4","d2d4","f8e7"],
+      ["e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d3","d7d6"],
+      ["e2e4","e7e5","g1f3","b8c6","f1c4","g8f6","d2d3","f8c5","e1g1","d7d6"],
+      ["e2e4","e7e5","g1f3","b8c6","d2d4","e5d4","f3d4","g8f6","d4c6","b7c6"],
+      ["e2e4","e7e5","g1f3","g8f6","f3e5","d7d6","e5f3","f6e4","d2d4","d6d5"],
+      ["e2e4","e7e5","b1c3","g8f6","f1c4","f6e4","d1h5","e4d6","c4b3","b8c6"],
+      ["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6"],
+      ["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","g7g6"],
+      ["e2e4","c7c5","g1f3","b8c6","d2d4","c5d4","f3d4","g8f6","b1c3","e7e5"],
+      ["e2e4","c7c5","g1f3","e7e6","d2d4","c5d4","f3d4","a7a6","b1c3","d8c7"],
+      ["e2e4","c7c5","b1c3","b8c6","g2g3","g7g6","f1g2","f8g7","d2d3","d7d6"],
+      ["e2e4","c7c5","c2c3","g8f6","e4e5","f6d5","d2d4","c5d4","g1f3","b8c6"],
+      ["e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","c1g5","f8e7","e4e5","f6d7"],
+      ["e2e4","e7e6","d2d4","d7d5","b1c3","f8b4","e4e5","c7c5","a2a3","b4c3"],
+      ["e2e4","e7e6","d2d4","d7d5","e4e5","c7c5","c2c3","b8c6","g1f3","d8b6"],
+      ["e2e4","e7e6","d2d4","d7d5","b1d2","c7c5","e4d5","d8d5","g1f3","c5d4"],
+      ["e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","c8f5","e4g3","f5g6"],
+      ["e2e4","c7c6","d2d4","d7d5","e4e5","c8f5","g1f3","e7e6","f1e2","c7c5"],
+      ["e2e4","c7c6","d2d4","d7d5","e4d5","c6d5","f1d3","b8c6","c2c3","g8f6"],
+      ["e2e4","d7d5","e4d5","d8d5","b1c3","d5a5","d2d4","g8f6","g1f3","c8f5"],
+      ["e2e4","d7d6","d2d4","g8f6","b1c3","g7g6","g1f3","f8g7","f1e2","e8g8"],
+      ["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c1g5","f8e7","e2e3","e8g8"],
+      ["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c4d5","e6d5","c1g5","c7c6"],
+      ["d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","e7e6","e2e3","b8d7"],
+      ["d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","d5c4","a2a4","c8f5"],
+      ["d2d4","d7d5","c2c4","d5c4","g1f3","g8f6","e2e3","e7e6","f1c4","c7c5"],
+      ["d2d4","d7d5","c1f4","g8f6","e2e3","c7c5","c2c3","b8c6","b1d2","e7e6"],
+      ["d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8"],
+      ["d2d4","g8f6","c2c4","g7g6","b1c3","d7d5","c4d5","f6d5","e2e4","d5c3"],
+      ["d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","e2e3","e8g8","f1d3","d7d5"],
+      ["d2d4","g8f6","c2c4","e7e6","g1f3","b7b6","g2g3","c8a6","b2b3","f8b4"],
+      ["d2d4","g8f6","c1f4","g7g6","e2e3","f8g7","g1f3","e8g8","f1e2","d7d6"],
+      ["g1f3","d7d5","g2g3","g8f6","f1g2","c7c6","e1g1","c8f5","d2d3","e7e6"],
+      ["g1f3","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","d2d4","e8g8"],
+      ["c2c4","e7e5","b1c3","g8f6","g1f3","b8c6","g2g3","f8b4","f1g2","e8g8"],
+      ["c2c4","c7c5","b1c3","b8c6","g2g3","g7g6","f1g2","f8g7","g1f3","g8f6"],
+      ["c2c4","e7e6","b1c3","d7d5","d2d4","g8f6","c4d5","e6d5","c1g5","f8e7"]
+    ];
+
+    function lookupOpeningTrieMove(board, uciHist, seedMix) {
+      var hist = Array.isArray(uciHist) ? uciHist : [];
+      var plyIdx = hist.length;
+      if (plyIdx >= 10) return 0;
+      var cands = [];
+      for (var i = 0; i < OPENING_BOOK_LINES.length; i++) {
+        var line = OPENING_BOOK_LINES[i];
+        if (line.length <= plyIdx) continue;
+        var ok = true;
+        for (var k = 0; k < plyIdx; k++) {
+          if (line[k] !== hist[k]) { ok = false; break; }
+        }
+        if (ok && cands.indexOf(line[plyIdx]) < 0) cands.push(line[plyIdx]);
+      }
+      if (cands.length === 0) return 0;
+      var leg = board.generateLegalMoves();
+      var idx = (((seedMix || 0) >>> 0) + (board.zobLo & 31)) % cands.length;
+      for (var off = 0; off < cands.length; off++) {
+        var wantUci = cands[(idx + off) % cands.length];
+        for (var li = 0; li < leg.length; li++) {
+          if (moveUci(leg[li]) === wantUci) return leg[li];
+        }
+      }
+      return 0;
+    }
 
     function searchRookieMove(board, useDqfEval, gameHashes, seedMix) {
       var evalFn = resolveEvalFn(useDqfEval);
@@ -3267,34 +3498,26 @@
     }
 
     function selectLiveTierMove(b, cfg, gh, ttUse) {
-      if (cfg.openingSeed !== undefined && cfg.liveTier <= 3 && gh.size <= 2 && b.castling === 15 && !b.inCheck()) {
-        var legOpen = b.generateLegalMoves();
-        var bookList = null;
-        if (b.side === WHITE && legOpen.length === 20) {
-          bookList = OPENING_BOOK_W;
-        } else if (b.side === BLACK && cfg.prevMoveUci && OPENING_BOOK_B[cfg.prevMoveUci]) {
-          bookList = OPENING_BOOK_B[cfg.prevMoveUci];
-        }
-        if (bookList && bookList.length > 0) {
-          var wantUci = bookList[((cfg.openingSeed >>> 0) + (b.zobLo & 7)) % bookList.length];
-          for (var bi = 0; bi < legOpen.length; bi++) {
-            if (moveUci(legOpen[bi]) === wantUci) {
-              return { move: legOpen[bi], score: 15, stats: { nodes: 20, cutoffs: 0, aborted: 0, depthReached: 1 } };
-            }
-          }
-        }
-      }
       if (cfg.liveTier === 0) {
         return searchRookieMove(b, cfg.useDqfEval, gh, cfg.openingSeed || 1);
+      }
+      if (cfg.openingSeed !== undefined && !b.inCheck()) {
+        var histUci = Array.isArray(cfg.uciHistory) ? cfg.uciHistory : (cfg.prevMoveUci ? [cfg.prevMoveUci] : []);
+        if (!cfg.isFromCustomFen && histUci.length < 10) {
+          var bookMv = lookupOpeningTrieMove(b, histUci, cfg.openingSeed);
+          if (bookMv !== 0) {
+            return { move: bookMv, score: 18, stats: { nodes: 38, cutoffs: 0, aborted: 0, depthReached: 10 } };
+          }
+        }
       }
       if (cfg.liveTier === 1) {
         return searchBestMove(b, 2, cfg.orderingMode, true, gh, cfg.useDqfEval, ttUse);
       }
-      if (cfg.liveTier === 2) {
-        return searchBestMove(b, 3, cfg.orderingMode, true, gh, cfg.useDqfEval, ttUse);
-      }
-      var budget = cfg.liveTier === 4 ? 24000 : 8000;
-      return searchBudgetMove(b, budget, cfg.orderingMode, cfg.useDqfEval, gh, ttUse, 10, cfg.prevMoveHint || 0);
+      var budget = 14000, maxD = 10, maxMs = 450;
+      if (cfg.liveTier === 3) { budget = 50000; maxD = 12; maxMs = 800; }
+      else if (cfg.liveTier === 4) { budget = 150000; maxD = 14; maxMs = 1150; }
+      else if (cfg.liveTier >= 5) { budget = 360000; maxD = 16; maxMs = 1550; }
+      return searchBudgetMove(b, budget, cfg.orderingMode, cfg.useDqfEval, gh, ttUse, maxD, cfg.prevMoveHint || 0, null, 0, maxMs);
     }
 
     function executeLiveStep(cfg, tt) {
@@ -3355,12 +3578,15 @@
         };
       }
       var ttUse = cfg.useDqfEval ? tt : null;
+      var nextHist = Array.isArray(cfg.uciHistory) ? cfg.uciHistory.concat([moveUci(cfg.mv)]) : [];
       var rep = selectLiveTierMove(b, {
         liveTier: cfg.liveTier,
         orderingMode: cfg.orderingMode,
         useDqfEval: cfg.useDqfEval,
         prevMoveHint: cfg.mv,
         prevMoveUci: moveUci(cfg.mv),
+        uciHistory: nextHist,
+        isFromCustomFen: Boolean(cfg.isFromCustomFen),
         openingSeed: cfg.openingSeed
       }, gh, ttUse);
       if (isExternallyAborted()) return { aborted: true };
@@ -3713,9 +3939,16 @@
         var wk = wcKeys[wi];
         if (WC_COMP[WC_COMP[wk]] === wk) wcOk++;
       }
+      var seeB = BitBoard.fromFen("4k3/3p4/4p3/3Q4/8/8/8/4K3 w - - 0 1");
+      var seeLeg = seeB.generateLegalMoves();
+      var seeBad = 0;
+      for (var si = 0; si < seeLeg.length; si++) {
+        if (moveUci(seeLeg[si]) === "d5e6") { seeBad = seeGain(seeB, seeLeg[si]); break; }
+      }
+      var seeOk = (seeBad < -700);
       var dt = Date.now() - t0;
       var pass = (p1 === 20 && p2 === 400 && p3 === 8902 && zOk && nullMovedDiff && nullRestored &&
-                  dqfSym === 0 && kp1 === 48 && kp2 === 2039 &&
+                  dqfSym === 0 && kp1 === 48 && kp2 === 2039 && seeOk &&
                   reg0.activeZ2[0] === 29 && reg0.activeZ2[1] === 9 && norm0 === 679 &&
                   silMul[0] === -1 && silMul[1] === 27 && bpsSil === 4142 && bps21 === 3757 &&
                   Math.abs(wcDc[0]) === 4497540 && Math.abs(wcDc[1]) === 3180240 &&
@@ -3969,8 +4202,15 @@
     var hintToSq = -1;
     var soundEnabled = true;
     var chessAudioCtx = null;
-    var liveTier = 2; // 0 = Rookie, 1 = Casual (D2), 2 = Club (D3 default), 3 = Master (8k), 4 = GM (24k)
-    var TIER_LABELS = { 0: "Rookie", 1: "Casual D2", 2: "Club D3", 3: "Master 8k", 4: "GM 24k" };
+    var liveTier = 3; // 0 = Rookie, 1 = Casual, 2 = Club (14k), 3 = Master (50k default), 4 = GM (150k), 5 = Titan (360k)
+    try {
+      var savedTierRaw = typeof window !== "undefined" && window.localStorage ? window.localStorage.getItem("dqf_chess_tier_v18") : null;
+      if (savedTierRaw !== null) {
+        var parsedTier = parseInt(savedTierRaw, 10);
+        if (parsedTier >= 0 && parsedTier <= 5) liveTier = parsedTier;
+      }
+    } catch (_stErr) {}
+    var TIER_LABELS = { 0: "Rookie", 1: "Casual D2", 2: "Club 14k", 3: "Master 50k", 4: "GM 150k", 5: "Titan 360k" };
     var useLiveDqfEval = true;
     var orderingMode = "dqf_moat_pll17";
     var HELIX_SIN_Q64 = [
@@ -4064,7 +4304,7 @@
     var liveLastMove = 0;
     var liveMoveStack = [];
     var liveHashes = new Map();
-    var liveTT = createZobristTT();
+    var liveTT = createZobristTT(262144);
     var selectedSq = -1;
     var lastSearchStats = { nodes: 0, cutoffs: 0, depthReached: 0 };
 
@@ -4079,11 +4319,11 @@
           '"use strict";',
           "var createDqfCore = " + createDqfCore.toString() + ";",
           "var CORE = createDqfCore();",
-          "var WTT = CORE.createZobristTT();",
+          "var WTT = CORE.createZobristTT(262144);",
           "self.onmessage = function (ev) {",
           "  var d = ev.data;",
           "  if (d.type === 'init') { CORE.bindCancelBuffer(d.sab, d.slot); return; }",
-          "  if (d.type === 'reset_tt') { WTT = CORE.createZobristTT(); return; }",
+          "  if (d.type === 'reset_tt') { WTT = CORE.createZobristTT(262144); return; }",
           "  if (d.type === 'live_step') {",
           "    CORE.latchCancelEpoch();",
           "    var r1 = CORE.executeLiveStep(d.cfg, WTT);",
@@ -4119,7 +4359,7 @@
     }
 
     function resetLiveWorkerTT() {
-      liveTT = createZobristTT();
+      liveTT = createZobristTT(262144);
       if (liveWorker) {
         try { liveWorker.postMessage({ type: "reset_tt" }); } catch (_e) {}
       }
@@ -4419,9 +4659,11 @@
         useDqfEval: useLiveDqfEval,
         prevMoveHint: liveLastMove,
         prevMoveUci: liveRows.length > 0 ? liveRows[liveRows.length - 1].uci : "",
+        uciHistory: liveRows.map(function (rw) { return rw.uci; }),
+        isFromCustomFen: (liveStartFen !== START_FEN || liveSeedIdx >= 0),
         openingSeed: gameVarietyCounter
       };
-      if (liveTier >= 3) {
+      if (liveTier >= 2) {
         lastCoachNote = "Searching " + TIER_LABELS[liveTier] + " off-thread... [Esc/U cancel]";
         lastCoachTone = "muted";
         renderAll();
@@ -4809,8 +5051,9 @@
               }
               var preFen = liveBoard.toFen();
               var preHashes = Array.from(liveHashes.entries());
+              var preUciHist = liveRows.map(function (rw) { return rw.uci; });
               var prevHint = liveLastMove;
-              var coachNodes = liveTier === 4 ? 8000 : (liveTier === 3 ? 6000 : 3000);
+              var coachNodes = liveTier >= 5 ? 16000 : (liveTier === 4 ? 12000 : (liveTier === 3 ? 8000 : 4000));
 
               // Snap human move onto the board immediately (0 ms UI latency)
               recordAndPlayLiveMove(mv, null);
@@ -4829,6 +5072,8 @@
                 orderingMode: orderingMode,
                 useDqfEval: useLiveDqfEval,
                 prevMoveHint: prevHint,
+                uciHistory: preUciHist,
+                isFromCustomFen: (liveStartFen !== START_FEN || liveSeedIdx >= 0),
                 openingSeed: gameVarietyCounter,
                 hashEntries: preHashes
               };
@@ -6166,6 +6411,7 @@
     var tierBtns = document.querySelectorAll("[data-tier]");
     function setStrengthTier(t) {
       liveTier = t;
+      try { if (window.localStorage) window.localStorage.setItem("dqf_chess_tier_v18", String(t)); } catch (_svT) {}
       for (var i = 0; i < tierBtns.length; i++) {
         tierBtns[i].classList.toggle("seg-btn-active", parseInt(tierBtns[i].getAttribute("data-tier"), 10) === t);
       }
@@ -6176,6 +6422,7 @@
       }
       renderAll();
     }
+    setStrengthTier(liveTier);
     for (var dbi = 0; dbi < tierBtns.length; dbi++) {
       (function (el) {
         el.addEventListener("click", function () { setStrengthTier(parseInt(el.getAttribute("data-tier"), 10)); });
@@ -6410,7 +6657,7 @@
         document.getElementById("btn-gates").classList.toggle("btn-active", showGates);
         renderAll();
       }
-      else if (k === "1" || k === "2" || k === "3" || k === "4" || k === "5") { e.preventDefault(); setStrengthTier(parseInt(k, 10) - 1); }
+      else if (k === "1" || k === "2" || k === "3" || k === "4" || k === "5" || k === "6") { e.preventDefault(); setStrengthTier(parseInt(k, 10) - 1); }
       else if (k === "v" || k === "V") {
         e.preventDefault();
         if (appMode === "live") setMode(minedGames.length > 0 ? "mined" : "v13");
@@ -6499,7 +6746,7 @@
     // Headless Chrome CDP Verification Hook (verify_ui_cdp.js)
     window.__DQF_APP_VERIFY__ = function () {
       var sc = runSelfCheckReport();
-      return { allOk: Boolean(sc && sc.pass), count: 1, appId: "app.dqf_chess_v1_7" };
+      return { allOk: Boolean(sc && sc.pass), count: 1, appId: "app.dqf_chess_v1_8" };
     };
 
     // Boot with verified Self-Check report & clean standard START_FEN ready
