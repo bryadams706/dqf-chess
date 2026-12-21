@@ -4776,7 +4776,75 @@
       }
     }
 
-    // Zero-Float 24-Bit Stereo RIFF/WAVE Tactile Chess Sound Synthesizer (0 JS float32 sample loops)
+    // Zero-Float 48 kHz 24-Bit Stereo Acoustic Staunton Rosewood & FM Rhodes Chess SFX (@dqf/audio-sfx engine + AudioBuffer cache)
+    var chessAudioBufCache = Object.create(null);
+    function chessSin16384(phase14) {
+      var p = phase14 & 16383;
+      var idx = p >>> 6, frac = p & 63;
+      var s0 = hSin256(idx), s1 = hSin256(idx + 1);
+      return s0 + Math.trunc(((s1 - s0) * frac) / 64);
+    }
+    function mixChessWoodInt24(mixL, mixR, startS, durMs, pitchHz, snapQ10, amp24, seedIn) {
+      var nTot = mixL.length, sr = 48000;
+      var cnt = Math.min(nTot - startS, Math.max(48, Math.trunc((sr * durMs) / 1000)));
+      if (cnt <= 0) return;
+      var ph24 = 0, bp = 0, lp = 0, feltLp = 0, eSnap = 16384, eBody = 16384;
+      var rng = (seedIn >>> 0) || 1013904242;
+      var svfF = Math.max(48, Math.min(360, Math.trunc((pitchHz * 64) / 180)));
+      for (var i = 0; i < cnt; i++) {
+        var atk = i < 20 ? Math.trunc((i * 1024) / 20) : 1024;
+        var rel = (cnt - i) < 96 ? Math.trunc(((cnt - i) * 1024) / 96) : 1024;
+        rng = (rng ^ (rng << 13)) >>> 0; rng = (rng ^ (rng >>> 17)) >>> 0; rng = (rng ^ (rng << 5)) >>> 0;
+        var wQ10 = ((rng >>> 9) & 2047) - 1024;
+        var hp = wQ10 - lp - ((340 * bp) >> 10);
+        bp = Math.max(-1536, Math.min(1536, bp + ((svfF * hp) >> 10)));
+        lp = Math.max(-1536, Math.min(1536, lp + ((svfF * bp) >> 10)));
+        feltLp = feltLp + ((140 * (lp - feltLp)) >> 10);
+        var es10 = eSnap >> 4, eb10 = eBody >> 4;
+        var fNow = pitchHz + ((pitchHz * es10) >> 10);
+        ph24 = (ph24 + Math.trunc((fNow * 16777216) / sr)) & 16777215;
+        var b1 = chessSin16384((ph24 >>> 10) & 16383), b2 = chessSin16384((ph24 >>> 9) & 16383);
+        var wood = (((b1 * 620 + b2 * 260) >> 10) * eb10) >> 10;
+        var mallet = (((feltLp * 640 + bp * snapQ10) >> 10) * es10) >> 10;
+        var raw = ((((wood + mallet) * atk) >> 10) * rel) >> 10;
+        var s24 = Math.trunc((raw * amp24) / 1024);
+        mixL[startS + i] += s24;
+        mixR[startS + i] += s24;
+        eSnap = (eSnap * 16120) >> 14;
+        eBody = (eBody * 16292) >> 14;
+      }
+    }
+    function mixChessHarmonicInt24(mixL, mixR, startS, durMs, freqTenths, amp24, isBell, panDir) {
+      var nTot = mixL.length, sr = 48000;
+      var cnt = Math.min(nTot - startS, Math.max(64, Math.trunc((sr * durMs) / 1000)));
+      if (cnt <= 0) return;
+      var inc24 = Math.max(16, Math.trunc((freqTenths * 16777216) / (sr * 10)));
+      var ph1 = 0, ph2 = 0, phB = 0, eBody = 16384, eTine = 16384;
+      var haasL = panDir > 0 ? 14 : 0, haasR = panDir < 0 ? 14 : 0;
+      var gL = panDir > 0 ? 840 : 1024, gR = panDir < 0 ? 840 : 1024;
+      for (var i = 0; i < cnt; i++) {
+        var atk = i < 24 ? Math.trunc((i * 1024) / 24) : 1024;
+        var rel = (cnt - i) < 160 ? Math.trunc(((cnt - i) * 1024) / 160) : 1024;
+        var win = (atk * rel) >> 10;
+        ph1 = (ph1 + inc24) & 16777215;
+        ph2 = (ph2 + inc24 * 2) & 16777215;
+        phB = (phB + inc24 * 7) & 16777215;
+        var s1 = chessSin16384((ph1 >>> 10) & 16383), s2 = chessSin16384((ph2 >>> 10) & 16383), sB = chessSin16384((phB >>> 10) & 16383);
+        var eb10 = eBody >> 4, et10 = eTine >> 4, raw = 0;
+        if (isBell) {
+          var s74 = chessSin16384(((ph1 * 7) >>> 12) & 16383);
+          raw = ((((s1 * 560 + s74 * 420) >> 10) * eb10) >> 10) + (((sB * 220) >> 10) * et10 >> 10);
+        } else {
+          var fm = ((ph1 >>> 10) + ((s2 * et10) >> 11)) & 16383;
+          raw = ((((chessSin16384(fm) * 720 + s2 * 190) >> 10) * eb10) >> 10) + (((sB * 150) >> 10) * et10 >> 10);
+        }
+        var s24 = Math.trunc((((raw * win) >> 10) * amp24) / 1024);
+        if (startS + i + haasL < nTot) mixL[startS + i + haasL] += (s24 * gL) >> 10;
+        if (startS + i + haasR < nTot) mixR[startS + i + haasR] += (s24 * gR) >> 10;
+        eBody = (eBody * (isBell ? 16372 : 16375)) >> 14;
+        eTine = (eTine * (isBell ? 16340 : 16295)) >> 14;
+      }
+    }
     function playChessSound(kind) {
       if (!soundEnabled || typeof window === "undefined") return;
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -4787,9 +4855,55 @@
       } catch (_acErr) {
         return;
       }
-      var sr = 24000;
-      var durMs = kind === "gameover" ? 300 : (kind === "check" ? 130 : (kind === "capture" ? 65 : 44));
+      function startBuf(buf) {
+        try {
+          var src = chessAudioCtx.createBufferSource();
+          src.buffer = buf;
+          src.connect(chessAudioCtx.destination);
+          src.start(0);
+        } catch (_stErr) {}
+      }
+      if (chessAudioBufCache[kind]) {
+        startBuf(chessAudioBufCache[kind]);
+        return;
+      }
+      var sr = 48000;
+      var durMs = (kind === "gameover" || kind === "victory") ? 490
+        : (kind === "defeat" ? 420
+        : (kind === "check" ? 195
+        : (kind === "castle" ? 175
+        : (kind === "capture" ? 95 : 72))));
       var frames = Math.trunc((sr * durMs) / 1000);
+      var mixL = new Int32Array(frames), mixR = new Int32Array(frames);
+      var msS = function (ms) { return Math.trunc((sr * ms) / 1000); };
+      if (kind === "gameover" || kind === "victory") {
+        mixChessHarmonicInt24(mixL, mixR, 0, 440, 2640, 3400000, false, 0);
+        mixChessHarmonicInt24(mixL, mixR, msS(55), 410, 3300, 3400000, false, -1);
+        mixChessHarmonicInt24(mixL, mixR, msS(110), 370, 3960, 3600000, false, 1);
+        mixChessHarmonicInt24(mixL, mixR, msS(165), 320, 5280, 4100000, true, 0);
+      } else if (kind === "defeat") {
+        mixChessHarmonicInt24(mixL, mixR, 0, 240, 3960, 3300000, false, 1);
+        mixChessHarmonicInt24(mixL, mixR, msS(95), 260, 3168, 3500000, false, -1);
+        mixChessHarmonicInt24(mixL, mixR, msS(190), 225, 2640, 3800000, false, 0);
+      } else if (kind === "check") {
+        mixChessWoodInt24(mixL, mixR, 0, 45, 310, 260, 3200000, 1779033703);
+        mixChessHarmonicInt24(mixL, mixR, 0, 140, 7920, 3800000, true, -1);
+        mixChessHarmonicInt24(mixL, mixR, msS(46), 145, 10560, 4200000, true, 1);
+      } else if (kind === "castle") {
+        mixChessWoodInt24(mixL, mixR, 0, 64, 198, 210, 5000000, 1013904242);
+        mixChessWoodInt24(mixL, mixR, msS(82), 68, 236, 250, 5200000, 2600822924);
+      } else if (kind === "capture") {
+        mixChessWoodInt24(mixL, mixR, 0, 42, 420, 380, 4800000, 2773480762);
+        mixChessWoodInt24(mixL, mixR, msS(14), 78, 165, 240, 5600000, 1359893119);
+      } else {
+        mixChessWoodInt24(mixL, mixR, 0, 68, 210, 220, 5200000, 1013904242);
+      }
+      var pk = 0;
+      for (var k = 0; k < frames; k++) {
+        var m = Math.max(Math.abs(mixL[k]), Math.abs(mixR[k]));
+        if (m > pk) pk = m;
+      }
+      var ceil = 6400000;
       var dataBytes = frames * 6;
       var wav = new Uint8Array(44 + dataBytes);
       function w32(off, v) {
@@ -4797,50 +4911,28 @@
         wav[off + 2] = (v >>> 16) & 255; wav[off + 3] = (v >>> 24) & 255;
       }
       function w16(off, v) { wav[off] = v & 255; wav[off + 1] = (v >>> 8) & 255; }
-      wav[0] = 82; wav[1] = 73; wav[2] = 70; wav[3] = 70; // RIFF
+      wav[0] = 82; wav[1] = 73; wav[2] = 70; wav[3] = 70;
       w32(4, 36 + dataBytes);
-      wav[8] = 87; wav[9] = 65; wav[10] = 86; wav[11] = 69; // WAVE
-      wav[12] = 102; wav[13] = 109; wav[14] = 116; wav[15] = 32; // fmt 
+      wav[8] = 87; wav[9] = 65; wav[10] = 86; wav[11] = 69;
+      wav[12] = 102; wav[13] = 109; wav[14] = 116; wav[15] = 32;
       w32(16, 16); w16(20, 1); w16(22, 2); w32(24, sr); w32(28, sr * 6); w16(32, 6); w16(34, 24);
-      wav[36] = 100; wav[37] = 97; wav[38] = 116; wav[39] = 97; // data
+      wav[36] = 100; wav[37] = 97; wav[38] = 116; wav[39] = 97;
       w32(40, dataBytes);
-
-      var rng = 0x5A17C3E9 >>> 0;
       for (var n = 0; n < frames; n++) {
-        var env = Math.trunc(((frames - n) * 1024) / frames);
-        env = Math.trunc((env * env) / 1024);
-        var s = 0;
-        if (kind === "gameover") {
-          var a1 = Math.trunc((n * 440 * 256) / sr) & 255;
-          var a2 = Math.trunc((n * 550 * 256) / sr) & 255;
-          var a3 = Math.trunc((n * 660 * 256) / sr) & 255;
-          s = Math.trunc(((hSin256(a1) + hSin256(a2) + hSin256(a3)) * env * 1300) / 1024);
-        } else if (kind === "check") {
-          var c1 = Math.trunc((n * 528 * 256) / sr) & 255;
-          var c2 = Math.trunc((n * 792 * 256) / sr) & 255;
-          s = Math.trunc(((hSin256(c1) + hSin256(c2)) * env * 1800) / 1024);
-        } else {
-          rng ^= (rng << 13) >>> 0; rng ^= (rng >>> 17) >>> 0; rng ^= (rng << 5) >>> 0;
-          var grain = n < 240 ? (((rng & 2047) - 1024)) : 0;
-          var f0 = kind === "capture" ? 145 : 195;
-          var w1 = Math.trunc((n * f0 * 256) / sr) & 255;
-          var w2 = Math.trunc((n * (f0 * 2) * 256) / sr) & 255;
-          s = Math.trunc(((hSin256(w1) * 2 + hSin256(w2) + grain) * env * 1700) / 1024);
-        }
-        if (s > 8388607) s = 8388607;
-        if (s < -8388607) s = -8388607;
-        var v24 = s < 0 ? (s + 16777216) : s;
+        var sL = pk > ceil ? Math.trunc((mixL[n] * ceil) / pk) : mixL[n];
+        var sR = pk > ceil ? Math.trunc((mixR[n] * ceil) / pk) : mixR[n];
+        sL = Math.max(-8388607, Math.min(8388607, sL));
+        sR = Math.max(-8388607, Math.min(8388607, sR));
+        var vL = sL < 0 ? (sL + 16777216) : sL;
+        var vR = sR < 0 ? (sR + 16777216) : sR;
         var p = 44 + n * 6;
-        var b0 = v24 & 255, b1 = (v24 >>> 8) & 255, b2 = (v24 >>> 16) & 255;
-        wav[p] = b0; wav[p + 1] = b1; wav[p + 2] = b2;
-        wav[p + 3] = b0; wav[p + 4] = b1; wav[p + 5] = b2;
+        wav[p] = vL & 255; wav[p + 1] = (vL >>> 8) & 255; wav[p + 2] = (vL >>> 16) & 255;
+        wav[p + 3] = vR & 255; wav[p + 4] = (vR >>> 8) & 255; wav[p + 5] = (vR >>> 16) & 255;
       }
       try {
         chessAudioCtx.decodeAudioData(wav.buffer.slice(0), function (buf) {
-          var src = chessAudioCtx.createBufferSource();
-          src.buffer = buf;
-          src.connect(chessAudioCtx.destination);
-          src.start(0);
+          chessAudioBufCache[kind] = buf;
+          startBuf(buf);
         }, function () {});
       } catch (_decErr) {}
     }
@@ -5035,13 +5127,19 @@
       liveHashes.set(hk, (liveHashes.get(hk) || 0) + 1);
       livePrevTarget = tSq;
 
+      var mvFlags = (mv >> 15) & 7;
+      var wasCastle = (mvFlags === FLAG_CASTLE_K || mvFlags === FLAG_CASTLE_Q);
       var postLeg = liveBoard.generateLegalMoves();
       var postChk = liveBoard.inCheck();
       if (appMode === "live" && !miningActive && !ladderActive) {
         if (postLeg.length === 0 || liveBoard.halfmove >= 100 || (liveHashes.get(hk) || 0) >= 3 || liveBoard.isInsufficientMaterial()) {
-          playChessSound("gameover");
+          var humanSide = playRole === "black" ? 1 : 0;
+          var isHumanLoss = (playRole !== "two" && postLeg.length === 0 && postChk && us !== humanSide);
+          playChessSound(isHumanLoss ? "defeat" : "victory");
         } else if (postChk) {
           playChessSound("check");
+        } else if (wasCastle) {
+          playChessSound("castle");
         } else if (wasCapture) {
           playChessSound("capture");
         } else {
