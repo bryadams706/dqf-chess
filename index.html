@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="DQF Chess" />
   <meta name="theme-color" content="#2c644b" />
-  <title>DQF Chess &amp; Lattice Lab v1.9 — Zero-Alloc Apex 1600k Engine, Tapered PeSTO/DQF Eval, Ranked Fair-Play Seal &amp; 3D Arena</title>
+  <title>DQF Chess &amp; Lattice Lab 1.9.1 — Zero-Alloc Apex 1600k Engine, S20 Blunder-Rewind Coach, Ranked Seal &amp; 3D Arena</title>
   <meta name="description" content="Standalone zero-float, pure-32-bit DQF Z[sqrt(2)] Chess Engine v1.9 with 7-tier playable strength ladder up to 1,600k-node Apex Worker PVS + Pondering, 12-table Tapered PeSTO + DQF Lattice Eval, Ranked Fair-Play Mode with 16-bit Chiral16 Victory Seal, bitboard SEE, 256K Zobrist TT, and 14-ply GM opening book." />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
@@ -59,6 +59,28 @@
       font-weight: 600;
     }
     .btn-active:hover:not(:disabled) { background: #d6e8de; }
+    :root {
+      --act-go: #166534; --act-go-bg: #dcfce7; --act-go-bd: #16a34a73;
+      --act-stop: #b91c1c; --act-stop-bg: #fee2e2; --act-stop-bd: #dc262666;
+      --act-edit: #1d4ed8; --act-edit-ring: #1d4ed826;
+      --act-latch: #92400e; --act-latch-bg: #fef3c7; --act-latch-bd: #d9770666;
+      --act-neutral: #334155; --act-neutral-bg: #f8fafc; --act-neutral-bd: #cbd5e1;
+    }
+    body.theme-obsidian {
+      --act-go: #34d399; --act-go-bg: #34d39924; --act-go-bd: #34d39973;
+      --act-stop: #fb7185; --act-stop-bg: #fb718524; --act-stop-bd: #fb718573;
+      --act-edit: #38bdf8; --act-edit-ring: #22d3ee33;
+      --act-latch: #fbbf24; --act-latch-bg: #fbbf2424; --act-latch-bd: #fbbf2473;
+      --act-neutral: #cbd5e1; --act-neutral-bg: #121c33; --act-neutral-bd: #1d2c4a;
+    }
+    .btn-go { background: var(--act-go-bg); color: var(--act-go); border-color: var(--act-go-bd); font-weight: 700; }
+    .btn-stop { background: var(--act-stop-bg); color: var(--act-stop); border-color: var(--act-stop-bd); font-weight: 700; }
+    .btn-latch { background: var(--act-latch-bg); color: var(--act-latch); border-color: var(--act-latch-bd); font-weight: 700; }
+    .blunder-banner {
+      display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+      margin-bottom: 8px; padding: 8px 10px; border-radius: 7px;
+      background: var(--act-latch-bg); border: 1px solid var(--act-latch-bd); color: var(--act-latch); font-size: 12px;
+    }
 
     /* Strict 3-Zone Top Bar (wraps cleanly on mobile) */
     .topbar {
@@ -694,7 +716,7 @@
   <header class="topbar">
     <div style="display: flex; align-items: center; gap: 10px;">
       <a href="../index.html" id="link-suite-hub" class="navlink" style="text-decoration: none; border: 1px solid #d5d5cc; padding: 4px 8px; border-radius: 6px;" title="Back to DQF Suite Hub (Alt+B)">&larr; Suite Hub</a>
-      <div class="brand">DQF Chess v1.9</div>
+      <div class="brand">DQF Chess 1.9.1</div>
     </div>
 
     <nav class="topnav" aria-label="Workspace mode">
@@ -734,6 +756,11 @@
       <div id="gameover-banner" class="gameover-banner" role="status" aria-live="polite">
         <span id="gameover-text">Checkmate!</span>
         <button type="button" id="btn-play-again" class="btn-primary">Play Again [N]</button>
+      </div>
+
+      <div id="blunder-coach-banner" class="blunder-banner mono" role="status" aria-live="polite">
+        <span id="blunder-coach-text">S20 Turning Point: —</span>
+        <button type="button" id="btn-rewind-blunder" class="btn-go" title="Rewind board to this turning point and highlight Coach's stronger move (W)">[&laquo;] Rewind &amp; Try Better Move [W]</button>
       </div>
 
       <div class="row-between-wrap" style="margin-bottom: 8px;">
@@ -797,6 +824,7 @@
         <button type="button" id="btn-ranked" title="Toggle Ranked Fair-Play Mode: locks Undo, Hint &amp; AI-for-Human, hides live Eval spoilers, and stamps a 16-bit Chiral16 Victory Seal (D)">Ranked <span class="mono">[D]</span></button>
         <button type="button" id="btn-undo" title="Undo move back to your turn (U)">Undo <span class="mono">[U]</span></button>
         <button type="button" id="btn-hint" title="Highlight DQF Coach's recommended move (K)">Hint <span class="mono">[K]</span></button>
+        <button type="button" id="btn-s20-review" class="btn-latch" title="Pinpoint steepest S20 evaluation turning-point drop &amp; rewind option (W)">S20 Review <span class="mono">[W]</span></button>
         <button type="button" id="btn-flip" title="Flip board orientation (F)">Flip <span class="mono">[F]</span></button>
         <button type="button" id="btn-engine-step" title="Have DQF play the next move (Space)">AI Move <span class="mono">[Space]</span></button>
         <button type="button" id="btn-autoplay" title="Watch DQF play itself continuously (A)">Watch AI <span class="mono">[A]</span></button>
@@ -1039,6 +1067,17 @@
 
         <pre id="diag-output" class="diag-pre mono">Press [M] to mine a 16-game DQF vs Plain Gauntlet, [P] for the 8-Puzzle Grandmaster Tactical Suite, [B] for Self-Check, or [S] for Depth-3 Shootout.</pre>
       </div>
+
+      <!-- FBK-02 Universal Chiral16 Self-Healing Feedback Cartridge -->
+      <details class="section-divider" id="fbk1-chess-box">
+        <summary style="cursor:pointer;font-weight:600;font-size:12px;">Feedback &amp; Feature Request (<span id="fbk1-chess-seal" class="mono">FBK10000807E</span> &middot; Chiral16 1-Bit Heal)</summary>
+        <div id="fbk1-chess-rows" style="margin-top:8px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;"></div>
+        <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;">
+          <input id="fbk1-chess-note" type="text" class="input-text" style="flex:1;min-width:180px;" placeholder="Suggest an improvement, default setting, or opening/coach idea..." />
+          <button type="button" id="fbk1-chess-copy" class="btn-go mono">[+] Copy FBK1</button>
+          <button type="button" id="fbk1-chess-reset" class="btn-stop mono">[x] Clear</button>
+        </div>
+      </details>
     </section>
   </main>
 
@@ -5070,8 +5109,113 @@
       var locked = isRankedLocked();
       var uBtn = document.getElementById("btn-undo");
       var hBtn = document.getElementById("btn-hint");
+      var wBtn = document.getElementById("btn-s20-review");
       if (uBtn) uBtn.disabled = locked;
       if (hBtn) hBtn.disabled = locked;
+      if (wBtn) wBtn.disabled = locked && !isLiveGameTerminated();
+    }
+
+    function isLiveGameTerminated() {
+      if (liveBoard.generateLegalMoves().length === 0) return true;
+      var hkCur = liveBoard.hash53();
+      if ((liveHashes.get(hkCur) || 0) >= 3) return true;
+      if (liveBoard.halfmove >= 100 || liveBoard.isInsufficientMaterial()) return true;
+      return false;
+    }
+
+    function clampCpTurningWindow(cp) {
+      var v = Math.trunc(cp || 0);
+      return v > 1200 ? 1200 : (v < -1200 ? -1200 : v);
+    }
+
+    function findSteepestBlunderPly(rows, targetSide) {
+      if (!Array.isArray(rows) || rows.length < 2) return null;
+      var best = null;
+      for (var i = rows.length - 1; i >= 0; i--) {
+        var rw = rows[i];
+        if (targetSide >= 0 && rw.side !== targetSide) continue;
+        var prevWhite = i > 0 ? rows[i - 1].evalCp : 0;
+        var beforeP = rw.side === WHITE ? prevWhite : -prevWhite;
+        var afterOwn = rw.side === WHITE ? rw.evalCp : -rw.evalCp;
+        var afterReply = (i + 1 < rows.length)
+          ? (rw.side === WHITE ? rows[i + 1].evalCp : -rows[i + 1].evalCp)
+          : afterOwn;
+        var afterWorst = afterReply < afterOwn ? afterReply : afterOwn;
+        var dropClamped = clampCpTurningWindow(beforeP) - clampCpTurningWindow(afterWorst);
+        if (dropClamped >= 70 && (!best || dropClamped > best.dropCp)) {
+          best = {
+            plyIdx: i,
+            moveNum: Math.trunc(i / 2) + 1,
+            side: rw.side,
+            san: rw.san || rw.uci,
+            beforeCp: beforeP,
+            afterCp: afterWorst,
+            dropCp: dropClamped
+          };
+        }
+      }
+      return best;
+    }
+
+    var manualS20ReviewOpen = false;
+    function rewindToBlunderPly() {
+      if (appMode !== "live") return;
+      if (isRankedLocked() && !isLiveGameTerminated()) {
+        lastCoachNote = "Ranked Fair-Play Lock: S20 Rewind unlocks once the Ranked match concludes!";
+        lastCoachTone = "crimson";
+        renderAll();
+        return;
+      }
+      var targetSide = playerRole === "two" ? -1 : (playerRole === "black" ? BLACK : WHITE);
+      var bl = findSteepestBlunderPly(liveRows, targetSide) || findSteepestBlunderPly(liveRows, -1);
+      if (!bl || bl.plyIdx < 0 || bl.plyIdx >= liveUndoFens.length) {
+        lastCoachNote = "S20 Coach: Zero >=70 cp blunders detected on the current move tape!";
+        lastCoachTone = "sage";
+        renderAll();
+        return;
+      }
+      stopAutoPlay();
+      cancelLiveSearch();
+      clearSparReplyTimer();
+      if (rankedMode) {
+        rankedMode = false;
+        syncRankedUi();
+      }
+      matchUndosUsed++;
+      while (liveRows.length > bl.plyIdx && liveUndoFens.length > 0) {
+        var curHk = liveBoard.hash53();
+        var cntHk = liveHashes.get(curHk) || 0;
+        if (cntHk <= 1) liveHashes.delete(curHk);
+        else liveHashes.set(curHk, cntHk - 1);
+        var prevFen = liveUndoFens.pop();
+        liveMoveStack.pop();
+        liveRows.pop();
+        liveFens.pop();
+        liveBoard = BitBoard.fromFen(prevFen);
+      }
+      liveLastMove = liveMoveStack.length > 0 ? liveMoveStack[liveMoveStack.length - 1] : 0;
+      livePrevTarget = liveLastMove !== 0 ? ((liveLastMove >> 6) & 63) : -1;
+      liveAmpHist = [[], []];
+      for (var ri = 0; ri < liveRows.length; ri++) {
+        var rHist = liveRows[ri];
+        liveAmpHist[rHist.side].unshift(anchoredBpsToPermil(rHist.faBps));
+        if (liveAmpHist[rHist.side].length > 8) liveAmpHist[rHist.side].pop();
+      }
+      selectedRowIdx = liveRows.length - 1;
+      selectedSq = -1;
+      manualS20ReviewOpen = false;
+      var rec = searchBudgetMove(liveBoard, 4000, "dqf_moat_pll17", true, liveHashes, liveTT, 8, liveLastMove);
+      var recSan = "";
+      if (rec && rec.move !== null) {
+        hintFromSq = rec.move & 63;
+        hintToSq = (rec.move >> 6) & 63;
+        selectedSq = hintFromSq;
+        recSan = formatMoveSan(liveBoard, rec.move);
+      }
+      lastCoachNote = "S20 Rewound before Move " + bl.moveNum + " (" + bl.san + ", -" + bl.dropCp + " cp)" +
+        (recSan ? (" · Coach suggests " + recSan + "!") : " · Try a stronger move!");
+      lastCoachTone = "sage";
+      renderAll();
     }
 
     function toggleRankedMode() {
@@ -6248,8 +6392,26 @@
         } else {
           goBanner.style.display = "none";
         }
+        var blBanner = document.getElementById("blunder-coach-banner");
+        var blText = document.getElementById("blunder-coach-text");
+        if (blBanner && blText) {
+          var showBl = (Boolean(msg) || manualS20ReviewOpen) && !(isRankedLocked() && !msg);
+          var tSide = playerRole === "two" ? -1 : (playerRole === "black" ? BLACK : WHITE);
+          var blInfo = showBl ? (findSteepestBlunderPly(liveRows, tSide) || findSteepestBlunderPly(liveRows, -1)) : null;
+          if (showBl && blInfo) {
+            var fmtB = (blInfo.beforeCp >= 0 ? "+" : "") + blInfo.beforeCp;
+            var fmtA = (blInfo.afterCp >= 0 ? "+" : "") + blInfo.afterCp;
+            blText.textContent = "S20 Turning Point: Move " + blInfo.moveNum + (blInfo.side === BLACK ? "..." : ". ") +
+              blInfo.san + " dropped " + fmtB + " -> " + fmtA + " cp (-" + blInfo.dropCp + " cp)";
+            blBanner.style.display = "flex";
+          } else {
+            blBanner.style.display = "none";
+          }
+        }
       } else {
         goBanner.style.display = "none";
+        var blHide = document.getElementById("blunder-coach-banner");
+        if (blHide) blHide.style.display = "none";
       }
     }
 
@@ -7262,6 +7424,19 @@
       if (k === " ") { e.preventDefault(); stepLiveEngine(); }
       else if (k === "d" || k === "D") { e.preventDefault(); toggleRankedMode(); }
       else if (k === "k" || k === "K") { e.preventDefault(); requestCoachHint(); }
+      else if (k === "w" || k === "W") {
+        e.preventDefault();
+        if (isLiveGameTerminated() || manualS20ReviewOpen) rewindToBlunderPly();
+        else {
+          if (isRankedLocked()) {
+            lastCoachNote = "Ranked Fair-Play Lock: S20 Review unlocks when the match ends";
+            lastCoachTone = "crimson";
+          } else {
+            manualS20ReviewOpen = true;
+          }
+          renderAll();
+        }
+      }
       else if (k === "h" || k === "H") { e.preventDefault(); toggleVsDqfSpar(); }
       else if (k === "l" || k === "L") { e.preventDefault(); runStrengthLadder(); }
       else if (k === "m" || k === "M") { e.preventDefault(); toggleMiningGauntlet(); }
@@ -7367,10 +7542,147 @@
       sBtn.classList.toggle("btn-active", soundEnabled);
     });
 
+    // FBK-02 Universal Chiral16 Self-Healing Feedback Cartridge + S20 Review Bindings
+    function crc16FbkUi(pay2) {
+      var crc = 65535;
+      for (var i = 0; i < 2; i++) {
+        crc ^= ((pay2[i] & 255) << 8);
+        for (var b = 0; b < 8; b++) crc = (crc & 32768) ? (((crc << 1) ^ 4129) & 65535) : ((crc << 1) & 65535);
+      }
+      return (crc ^ 32897) & 65535;
+    }
+    function encodeFbk1Hex(votes, hasFeature) {
+      var w16 = 0;
+      for (var i = 0; i < 6 && i < votes.length; i++) {
+        var c2 = votes[i] > 0 ? 1 : (votes[i] < 0 ? 2 : 0);
+        w16 |= (c2 << (i * 2));
+      }
+      if (hasFeature) w16 |= (1 << 13);
+      var pay = [(w16 >>> 8) & 255, w16 & 255];
+      var tag = crc16FbkUi(pay);
+      var bytes = [pay[0], pay[1], (tag >>> 8) & 255, tag & 255];
+      var out = "FBK1";
+      for (var k = 0; k < 4; k++) out += bytes[k].toString(16).toUpperCase().padStart(2, "0");
+      return out;
+    }
+    function decodeAndHealFbk1Hex(str) {
+      var cl = String(str || "").replace(/^FBK1/i, "").replace(/[^0-9A-Fa-f]/g, "");
+      if (cl.length !== 8) return null;
+      var b = [parseInt(cl.slice(0, 2), 16), parseInt(cl.slice(2, 4), 16), parseInt(cl.slice(4, 6), 16), parseInt(cl.slice(6, 8), 16)];
+      function ok() { return crc16FbkUi(b) === (((b[2] << 8) | b[3]) & 65535); }
+      var healed = -1;
+      if (!ok()) {
+        for (var bit = 0; bit < 32; bit++) {
+          b[bit >>> 3] ^= (1 << (7 - (bit & 7)));
+          if (ok()) { healed = bit; break; }
+          b[bit >>> 3] ^= (1 << (7 - (bit & 7)));
+        }
+        if (healed < 0) return null;
+      }
+      var w = ((b[0] << 8) | b[1]) & 65535;
+      var vt = [];
+      for (var s = 0; s < 6; s++) { var c = (w >>> (s * 2)) & 3; vt.push(c === 1 ? 1 : (c === 2 ? -1 : 0)); }
+      return { votes: vt, hasFeature: Boolean(w & (1 << 13)), healedBit: healed };
+    }
+    var chessFbkSecs = ["Board & Apex Engine", "S20 Blunder-Rewind Coach", "Ranked [D] Seal", "3D Arena & Puzzles"];
+    var chessFbkVotes = [0, 0, 0, 0, 0, 0];
+    try {
+      var svFbk = JSON.parse(window.localStorage.getItem("dqf_fbk1_chess_v1") || "null");
+      if (svFbk && Array.isArray(svFbk.votes)) chessFbkVotes = svFbk.votes.slice(0, 6);
+      if (svFbk && svFbk.note && document.getElementById("fbk1-chess-note")) document.getElementById("fbk1-chess-note").value = svFbk.note;
+    } catch (_ef) {}
+    function renderChessFbk1() {
+      var rowsEl = document.getElementById("fbk1-chess-rows");
+      var noteEl = document.getElementById("fbk1-chess-note");
+      var sealEl = document.getElementById("fbk1-chess-seal");
+      if (!rowsEl || !sealEl) return;
+      var seal = encodeFbk1Hex(chessFbkVotes, Boolean(noteEl && noteEl.value.trim()));
+      sealEl.textContent = seal;
+      var html = [];
+      for (var i = 0; i < chessFbkSecs.length; i++) {
+        var v = chessFbkVotes[i] || 0;
+        html.push(
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;padding:4px 6px;border:1px solid #dfdfd744;border-radius:6px;">' +
+            '<span style="font-size:11px;">' + chessFbkSecs[i] + '</span>' +
+            '<span style="display:inline-flex;gap:4px;">' +
+              '<button type="button" data-cfbk="' + i + ':1" class="' + (v === 1 ? "btn-go" : "") + '" style="padding:2px 7px;font-size:11px;">+ Keep</button>' +
+              '<button type="button" data-cfbk="' + i + ':-1" class="' + (v === -1 ? "btn-latch" : "") + '" style="padding:2px 7px;font-size:11px;">- Tweak</button>' +
+            '</span>' +
+          '</div>'
+        );
+      }
+      rowsEl.innerHTML = html.join("");
+      try { window.localStorage.setItem("dqf_fbk1_chess_v1", JSON.stringify({ votes: chessFbkVotes, note: noteEl ? noteEl.value : "" })); } catch (_sf) {}
+    }
+    if (document.getElementById("fbk1-chess-rows")) {
+      document.getElementById("fbk1-chess-rows").addEventListener("click", function (e) {
+        var t = e.target && e.target.getAttribute ? e.target.getAttribute("data-cfbk") : "";
+        if (!t) return;
+        var parts = t.split(":");
+        var idx = parseInt(parts[0], 10), val = parseInt(parts[1], 10);
+        chessFbkVotes[idx] = chessFbkVotes[idx] === val ? 0 : val;
+        renderChessFbk1();
+      });
+    }
+    if (document.getElementById("fbk1-chess-note")) {
+      document.getElementById("fbk1-chess-note").addEventListener("input", renderChessFbk1);
+    }
+    if (document.getElementById("fbk1-chess-copy")) {
+      document.getElementById("fbk1-chess-copy").addEventListener("click", function () {
+        var noteTxt = document.getElementById("fbk1-chess-note") ? document.getElementById("fbk1-chess-note").value.trim() : "";
+        var seal = encodeFbk1Hex(chessFbkVotes, Boolean(noteTxt));
+        var pkt = "[FBK-CHESS] DQF Chess 1.9.1 (" + seal + ")\nFeature / Idea: " + (noteTxt || "None");
+        if (navigator.clipboard) navigator.clipboard.writeText(pkt);
+        var btn = document.getElementById("fbk1-chess-copy");
+        btn.textContent = "Copied " + seal + "!";
+        setTimeout(function () { btn.textContent = "[+] Copy FBK1"; }, 1400);
+      });
+    }
+    if (document.getElementById("fbk1-chess-reset")) {
+      document.getElementById("fbk1-chess-reset").addEventListener("click", function () {
+        chessFbkVotes = [0, 0, 0, 0, 0, 0];
+        if (document.getElementById("fbk1-chess-note")) document.getElementById("fbk1-chess-note").value = "";
+        renderChessFbk1();
+      });
+    }
+    renderChessFbk1();
+
+    if (document.getElementById("btn-s20-review")) {
+      document.getElementById("btn-s20-review").addEventListener("click", function () {
+        if (isRankedLocked() && !isLiveGameTerminated()) {
+          lastCoachNote = "Ranked Fair-Play Lock: S20 Review unlocks once the Ranked match concludes!";
+          lastCoachTone = "crimson";
+          renderAll();
+          return;
+        }
+        manualS20ReviewOpen = !manualS20ReviewOpen;
+        var tSide = playerRole === "two" ? -1 : (playerRole === "black" ? BLACK : WHITE);
+        var bl = findSteepestBlunderPly(liveRows, tSide) || findSteepestBlunderPly(liveRows, -1);
+        lastCoachNote = bl
+          ? ("S20 Review: Move " + bl.moveNum + " (" + bl.san + ") dropped -" + bl.dropCp + " cp · Click Rewind [W] to retry!")
+          : "S20 Review: Zero >=70 cp evaluation drops on the current move tape ✓";
+        lastCoachTone = bl ? "crimson" : "sage";
+        renderAll();
+      });
+    }
+    if (document.getElementById("btn-rewind-blunder")) {
+      document.getElementById("btn-rewind-blunder").addEventListener("click", rewindToBlunderPly);
+    }
+
     // Headless Chrome CDP Verification Hook (verify_ui_cdp.js)
     window.__DQF_APP_VERIFY__ = function () {
       var sc = runSelfCheckReport();
-      return { allOk: Boolean(sc && sc.pass), count: 1, appId: "app.dqf_chess_v1_9" };
+      var blTest = findSteepestBlunderPly([
+        { side: 0, san: "e4", evalCp: 35 },
+        { side: 1, san: "e5", evalCp: 30 },
+        { side: 0, san: "Qh5", evalCp: 10 },
+        { side: 1, san: "Nf6", evalCp: -280 }
+      ], 0);
+      var fbkTest = encodeFbk1Hex([1, -1, 1, 0, 0, 0], true);
+      var fbkMut = "FBK1" + ((parseInt(fbkTest.slice(4, 6), 16) ^ 4).toString(16).toUpperCase().padStart(2, "0")) + fbkTest.slice(6);
+      var fbkDec = decodeAndHealFbk1Hex(fbkMut);
+      var okAll = Boolean(sc && sc.pass && blTest && blTest.plyIdx === 2 && blTest.dropCp >= 250 && fbkDec && fbkDec.healedBit === 5 && fbkDec.votes[0] === 1);
+      return { allOk: okAll, count: 1, appId: "app.dqf_chess_1_9_1" };
     };
 
     // Boot with verified Self-Check report & clean standard START_FEN ready
