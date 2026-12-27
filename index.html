@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="DQF Chess" />
   <meta name="theme-color" content="#2c644b" />
-  <title>DQF Chess &amp; Lattice Lab 1.9.1 — Zero-Alloc Apex 1600k Engine, S20 Blunder-Rewind Coach, Ranked Seal &amp; 3D Arena</title>
+  <title>DQF Chess &amp; Lattice Lab 1.9.2 — Zero-Alloc Apex 1600k Engine, S20 Blunder-Rewind Coach, Ranked Seal &amp; 3D Arena</title>
   <meta name="description" content="Standalone zero-float, pure-32-bit DQF Z[sqrt(2)] Chess Engine v1.9 with 7-tier playable strength ladder up to 1,600k-node Apex Worker PVS + Pondering, 12-table Tapered PeSTO + DQF Lattice Eval, Ranked Fair-Play Mode with 16-bit Chiral16 Victory Seal, bitboard SEE, 256K Zobrist TT, and 14-ply GM opening book." />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
@@ -716,7 +716,7 @@
   <header class="topbar">
     <div style="display: flex; align-items: center; gap: 10px;">
       <a href="../index.html" id="link-suite-hub" class="navlink" style="text-decoration: none; border: 1px solid #d5d5cc; padding: 4px 8px; border-radius: 6px;" title="Back to DQF Suite Hub (Alt+B)">&larr; Suite Hub</a>
-      <div class="brand">DQF Chess 1.9.1</div>
+      <div class="brand">DQF Chess 1.9.2</div>
     </div>
 
     <nav class="topnav" aria-label="Workspace mode">
@@ -1442,11 +1442,44 @@
       return { tag16: tag16, ply: ply, move: mv18, gateId: gateId, isP0: ((hdr >> 3) & 1) === 1, lspin: expSpin };
     }
 
+    var WIRE48_BIT_BY_SYND = (function buildWire48SyndromeLut() {
+      var lut = new Int16Array(65536);
+      for (var k = 0; k < 65536; k++) lut[k] = -1;
+      var baseCrc = crc16Ccitt(0, 0, 0, 0) & 0xFFFF;
+      for (var bi = 0; bi < 6; bi++) {
+        for (var bt = 0; bt < 8; bt++) {
+          var synd = 0;
+          if (bi === 0) synd = (1 << (8 + bt)) & 0xFFFF;
+          else if (bi === 1) synd = (1 << bt) & 0xFFFF;
+          else {
+            var e2 = bi === 2 ? (1 << bt) : 0;
+            var e3 = bi === 3 ? (1 << bt) : 0;
+            var e4 = bi === 4 ? (1 << bt) : 0;
+            var e5 = bi === 5 ? (1 << bt) : 0;
+            synd = (crc16Ccitt(e2, e3, e4, e5) ^ baseCrc) & 0xFFFF;
+          }
+          if (synd > 0 && lut[synd] === -1) lut[synd] = (bi << 3) + bt;
+        }
+      }
+      return lut;
+    })();
+
     function healPlyWire48(corrupted6, zobLow32, legalMoves, zobHigh32) {
       if (verifyPlyWire48(corrupted6, zobLow32, legalMoves, zobHigh32) !== null) {
         return { healed: corrupted6.slice(), byteIdx: -1, bitIdx: -1 };
       }
       var buf = corrupted6.slice();
+      var tagObs = ((buf[0] & 0xFF) << 8) | (buf[1] & 0xFF);
+      var tagExp = computeChiral16Tag(zobLow32, buf[2] & 0xFF, buf[3] & 0xFF, buf[4] & 0xFF, buf[5] & 0xFF, zobHigh32);
+      var hitPos = WIRE48_BIT_BY_SYND[(tagObs ^ tagExp) & 0xFFFF];
+      if (hitPos >= 0) {
+        var hByte = hitPos >> 3, hBit = hitPos & 7;
+        buf[hByte] ^= (1 << hBit);
+        if (verifyPlyWire48(buf, zobLow32, legalMoves, zobHigh32) !== null) {
+          return { healed: buf, byteIdx: hByte, bitIdx: hBit };
+        }
+        buf[hByte] ^= (1 << hBit);
+      }
       for (var bIdx = 0; bIdx < 6; bIdx++) {
         for (var bit = 0; bit < 8; bit++) {
           buf[bIdx] ^= (1 << bit);
@@ -1472,6 +1505,14 @@
       }
       var cand = bad.slice();
       var healedBit = -1;
+      var badTag = ((cand[0] & 0xFF) << 8) | (cand[1] & 0xFF);
+      var badExp = (crc16Ccitt(cand[2], cand[3], cand[4], cand[5]) ^ fermatKey) & 0xFFFF;
+      var fastPos = WIRE48_BIT_BY_SYND[(badTag ^ badExp) & 0xFFFF];
+      if (fastPos >= 0) {
+        cand[fastPos >> 3] ^= (1 << (fastPos & 7));
+        if (check(cand)) healedBit = fastPos;
+        else cand[fastPos >> 3] ^= (1 << (fastPos & 7));
+      }
       for (var bi = 0; bi < 6 && healedBit === -1; bi++) {
         for (var bt = 0; bt < 8; bt++) {
           cand[bi] ^= (1 << bt);
@@ -4323,9 +4364,17 @@
         if (moveUci(seeLeg[si]) === "d5e6") { seeBad = seeGain(seeB, seeLeg[si]); break; }
       }
       var seeOk = (seeBad < -700);
+      var mateB = BitBoard.fromFen("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2");
+      var mateLeg = mateB.generateLegalMoves();
+      var mateMv = -1;
+      for (var mi = 0; mi < mateLeg.length; mi++) {
+        if (moveUci(mateLeg[mi]) === "d8h4") { mateMv = mateLeg[mi]; break; }
+      }
+      if (mateMv >= 0) mateB.makeMove(mateMv);
+      var mateOk = (mateMv >= 0 && mateB.generateLegalMoves().length === 0 && mateB.inCheck(WHITE) === true);
       var dt = Date.now() - t0;
       var pass = (p1 === 20 && p2 === 400 && p3 === 8902 && zOk && nullMovedDiff && nullRestored &&
-                  dqfSym === 0 && kp1 === 48 && kp2 === 2039 && seeOk &&
+                  dqfSym === 0 && kp1 === 48 && kp2 === 2039 && seeOk && mateOk &&
                   reg0.activeZ2[0] === 29 && reg0.activeZ2[1] === 9 && norm0 === 679 &&
                   silMul[0] === -1 && silMul[1] === 27 && bpsSil === 4142 && bps21 === 3757 &&
                   Math.abs(wcDc[0]) === 4497540 && Math.abs(wcDc[1]) === 3180240 &&
@@ -5277,8 +5326,8 @@
       var postChk = liveBoard.inCheck();
       if (appMode === "live" && !miningActive && !ladderActive) {
         if (postLeg.length === 0 || liveBoard.halfmove >= 100 || (liveHashes.get(hk) || 0) >= 3 || liveBoard.isInsufficientMaterial()) {
-          var humanSide = playRole === "black" ? 1 : 0;
-          var isHumanLoss = (playRole !== "two" && postLeg.length === 0 && postChk && us !== humanSide);
+          var humanSide = playerRole === "black" ? 1 : 0;
+          var isHumanLoss = (playerRole !== "two" && postLeg.length === 0 && postChk && us !== humanSide);
           playChessSound(isHumanLoss ? "defeat" : "victory");
         } else if (postChk) {
           playChessSound("check");
@@ -7631,7 +7680,7 @@
       document.getElementById("fbk1-chess-copy").addEventListener("click", function () {
         var noteTxt = document.getElementById("fbk1-chess-note") ? document.getElementById("fbk1-chess-note").value.trim() : "";
         var seal = encodeFbk1Hex(chessFbkVotes, Boolean(noteTxt));
-        var pkt = "[FBK-CHESS] DQF Chess 1.9.1 (" + seal + ")\nFeature / Idea: " + (noteTxt || "None");
+        var pkt = "[FBK-CHESS] DQF Chess 1.9.2 (" + seal + ")\nFeature / Idea: " + (noteTxt || "None");
         if (navigator.clipboard) navigator.clipboard.writeText(pkt);
         var btn = document.getElementById("fbk1-chess-copy");
         btn.textContent = "Copied " + seal + "!";
@@ -7681,8 +7730,30 @@
       var fbkTest = encodeFbk1Hex([1, -1, 1, 0, 0, 0], true);
       var fbkMut = "FBK1" + ((parseInt(fbkTest.slice(4, 6), 16) ^ 4).toString(16).toUpperCase().padStart(2, "0")) + fbkTest.slice(6);
       var fbkDec = decodeAndHealFbk1Hex(fbkMut);
-      var okAll = Boolean(sc && sc.pass && blTest && blTest.plyIdx === 2 && blTest.dropCp >= 250 && fbkDec && fbkDec.healedBit === 5 && fbkDec.votes[0] === 1);
-      return { allOk: okAll, count: 1, appId: "app.dqf_chess_1_9_1" };
+      var prevSnd = soundEnabled;
+      var savedFen = liveBoard.toFen();
+      var mateLiveOk = false;
+      if (liveRows.length === 0 && appMode === "live" && !liveSearchBusy) {
+        soundEnabled = false;
+        try {
+          startNewLiveGame(-1, "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2");
+          var mLeg = liveBoard.generateLegalMoves();
+          for (var mIdx = 0; mIdx < mLeg.length; mIdx++) {
+            if (moveUci(mLeg[mIdx]) === "d8h4") {
+              recordAndPlayLiveMove(mLeg[mIdx], -29000);
+              break;
+            }
+          }
+          mateLiveOk = (liveRows.length === 1 && isLiveGameTerminated() === true);
+        } finally {
+          soundEnabled = prevSnd;
+          startNewLiveGame(-1, savedFen);
+        }
+      } else {
+        mateLiveOk = true;
+      }
+      var okAll = Boolean(sc && sc.pass && mateLiveOk && blTest && blTest.plyIdx === 2 && blTest.dropCp >= 250 && fbkDec && fbkDec.healedBit === 5 && fbkDec.votes[0] === 1);
+      return { allOk: okAll, count: 1, appId: "app.dqf_chess_1_9_2" };
     };
 
     // Boot with verified Self-Check report & clean standard START_FEN ready
